@@ -8,27 +8,44 @@
 <style>
   html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
   #map { position: absolute; inset: 0; }
-  #bar { position: absolute; z-index: 1000; top: 10px; left: 10px; right: 10px; max-width: 420px; }
+  #bar { position: absolute; z-index: 1000; top: 10px; left: 10px; right: 10px; max-width: 420px; display: flex; flex-direction: column; gap: 6px; }
   #q { width: 100%; box-sizing: border-box; height: 44px; padding: 0 12px; font-size: 16px;
        border: 1px solid #bbb; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
-  #results { list-style: none; margin: 6px 0 0; padding: 4px; background: #fff; border-radius: 10px;
-             box-shadow: 0 2px 8px rgba(0,0,0,.2); max-height: 50vh; overflow: auto; }
+  #results { list-style: none; margin: 0; padding: 4px; background: #fff; border-radius: 10px;
+             box-shadow: 0 2px 8px rgba(0,0,0,.2); max-height: 40vh; overflow: auto; }
   #results li { padding: 10px; cursor: pointer; border-radius: 6px; font-size: 14px; }
   #results li:hover { background: #eef2ff; }
   #results .none { color: #666; cursor: default; }
-  #results .none:hover { background: none; }
+  #startrow { display: flex; gap: 6px; }
+  #startrow button { height: 36px; padding: 0 12px; border: 1px solid #bbb; border-radius: 8px; background: #fff;
+                     font-size: 14px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  #status { background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  #cards { position: absolute; z-index: 1000; left: 10px; right: 10px; bottom: 10px; max-width: 420px;
+           display: flex; flex-direction: column; gap: 6px; }
+  .card { background: #fff; border: 2px solid transparent; border-radius: 12px; padding: 10px 14px; cursor: pointer;
+          box-shadow: 0 2px 10px rgba(0,0,0,.25); display: flex; justify-content: space-between; align-items: baseline; }
+  .card.on { border-color: #2563eb; }
+  .card b { font-size: 22px; }
+  .card span { color: #555; font-size: 14px; }
+  .card small { color: #888; font-size: 12px; display: block; }
 </style>
 </head>
 <body>
 <div id="bar">
-  <input id="q" type="search" placeholder="Search a place in North Cyprus" autocomplete="off">
+  <input id="q" type="search" placeholder="Where to? Search a place in North Cyprus" autocomplete="off">
   <ul id="results" hidden></ul>
+  <div id="startrow">
+    <button id="loc">Use my location</button>
+    <button id="pickstart">Tap map to set start</button>
+  </div>
+  <div id="status">Set your start, then search a destination.</div>
 </div>
 <div id="map"></div>
+<div id="cards"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-// Rough box around North Cyprus: [south, west] to [north, east]
+// Rough box around North Cyprus
 var BOUNDS = L.latLngBounds([34.95, 32.25], [35.75, 34.70]);
 
 var map = L.map('map', { maxBounds: BOUNDS.pad(0.1), minZoom: 9 }).fitBounds(BOUNDS);
@@ -37,11 +54,56 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 }).addTo(map);
 
-var marker = null;
+var startLL = null, destLL = null, destName = '';
+var startMarker = null, destMarker = null;
+var routeLayers = [], routeData = [], chosen = 0;
+var pickingStart = false;
+
 var input = document.getElementById('q');
 var list = document.getElementById('results');
+var statusEl = document.getElementById('status');
+var cardsEl = document.getElementById('cards');
 var timer = null;
 
+function setStatus(t) { statusEl.textContent = t; }
+
+/* ---------- start point ---------- */
+function setStart(ll, label) {
+  startLL = ll;
+  if (startMarker) startMarker.remove();
+  startMarker = L.circleMarker(ll, { radius: 9, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(map);
+  setStatus(label + (destLL ? '' : ' Now search a destination.'));
+  if (destLL) getRoute();
+}
+
+document.getElementById('loc').addEventListener('click', function () {
+  if (!navigator.geolocation) { setStatus('Your browser has no location. Tap the map to set the start.'); return; }
+  setStatus('Finding your location...');
+  navigator.geolocation.getCurrentPosition(function (pos) {
+    var ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
+    if (!BOUNDS.contains(ll)) {
+      setStatus('Your location is outside North Cyprus. Tap the map to set a start inside it.');
+      return;
+    }
+    map.setView(ll, 14);
+    setStart(ll, 'Start set to your location.');
+  }, function () {
+    setStatus('Location was refused. Tap the map to set the start instead.');
+  }, { enableHighAccuracy: true, timeout: 10000 });
+});
+
+document.getElementById('pickstart').addEventListener('click', function () {
+  pickingStart = true;
+  setStatus('Tap the map where you start.');
+});
+
+map.on('click', function (e) {
+  if (!pickingStart) return;
+  pickingStart = false;
+  setStart(e.latlng, 'Start set.');
+});
+
+/* ---------- search ---------- */
 function showResults(items) {
   list.innerHTML = '';
   if (!items.length) {
@@ -53,23 +115,24 @@ function showResults(items) {
   items.forEach(function (it) {
     var li = document.createElement('li');
     li.textContent = it.display_name;
-    li.addEventListener('click', function () { pick(it); });
+    li.addEventListener('click', function () { pickDest(it); });
     list.appendChild(li);
   });
   list.hidden = false;
 }
 
-function pick(it) {
-  var ll = [parseFloat(it.lat), parseFloat(it.lon)];
-  if (marker) marker.remove();
-  marker = L.marker(ll).addTo(map).bindPopup(it.display_name).openPopup();
-  map.setView(ll, 16);
+function pickDest(it) {
+  destLL = L.latLng(parseFloat(it.lat), parseFloat(it.lon));
+  destName = it.display_name.split(',')[0];
+  if (destMarker) destMarker.remove();
+  destMarker = L.marker(destLL).addTo(map).bindPopup(destName);
   list.hidden = true;
-  input.value = it.display_name.split(',')[0];
+  input.value = destName;
+  if (startLL) getRoute();
+  else { map.setView(destLL, 15); setStatus('Destination set. Now set your start.'); }
 }
 
 function search(text) {
-  // viewbox = left, top, right, bottom. bounded=1 keeps results inside the box.
   var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=cy&bounded=1' +
             '&viewbox=32.25,35.75,34.70,34.95&q=' + encodeURIComponent(text);
   fetch(url, { headers: { 'Accept-Language': 'en' } })
@@ -82,8 +145,52 @@ input.addEventListener('input', function () {
   clearTimeout(timer);
   var text = input.value.trim();
   if (text.length < 3) { list.hidden = true; return; }
-  timer = setTimeout(function () { search(text); }, 700); // be gentle with the free search server
+  timer = setTimeout(function () { search(text); }, 700);
 });
+
+/* ---------- routing ---------- */
+function getRoute() {
+  setStatus('Finding routes...');
+  var url = 'https://router.project-osrm.org/route/v1/driving/' +
+    startLL.lng + ',' + startLL.lat + ';' + destLL.lng + ',' + destLL.lat +
+    '?overview=full&geometries=geojson&alternatives=true';
+  fetch(url)
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      if (data.code !== 'Ok' || !data.routes.length) { setStatus('No road route found between these points.'); return; }
+      routeData = data.routes.slice(0, 3);
+      chosen = 0;
+      drawRoutes();
+      var b = L.geoJSON(routeData[0].geometry).getBounds();
+      map.fitBounds(b.pad(0.25));
+      setStatus('Route to ' + destName + '. Tap a card to switch route.');
+    })
+    .catch(function () { setStatus('Routing server did not answer. Try again in a moment.'); });
+}
+
+function drawRoutes() {
+  routeLayers.forEach(function (l) { l.remove(); });
+  routeLayers = [];
+  routeData.forEach(function (r, i) {
+    if (i === chosen) return;
+    var l = L.geoJSON(r.geometry, { style: { color: '#6b7280', weight: 6, opacity: 0.6 } }).addTo(map);
+    l.on('click', function () { chosen = i; drawRoutes(); });
+    routeLayers.push(l);
+  });
+  var main = L.geoJSON(routeData[chosen].geometry, { style: { color: '#2563eb', weight: 7, opacity: 0.95 } }).addTo(map);
+  routeLayers.push(main);
+
+  cardsEl.innerHTML = '';
+  routeData.forEach(function (r, i) {
+    var min = Math.max(1, Math.round(r.duration / 60));
+    var km = (r.distance / 1000).toFixed(1);
+    var d = document.createElement('div');
+    d.className = 'card' + (i === chosen ? ' on' : '');
+    d.innerHTML = '<div><b>' + min + ' min</b><small>' + (i === 0 ? 'Fastest' : 'Alternative ' + i) + '</small></div><span>' + km + ' km</span>';
+    d.addEventListener('click', function () { chosen = i; drawRoutes(); });
+    cardsEl.appendChild(d);
+  });
+}
 </script>
 </body>
 </html>
