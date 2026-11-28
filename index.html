@@ -26,6 +26,12 @@
   #recenter svg { stroke: #555; fill: none; stroke-width: 2; stroke-linecap: round; }
   #recenter.on { border-color: #2563eb; }
   #recenter.on svg { stroke: #2563eb; }
+  .me { position: relative; width: 64px; height: 64px; }
+  .me .cone { position: absolute; inset: 0; display: none; transition: transform .25s linear;
+              background: linear-gradient(to top, rgba(37,99,235,.7), rgba(37,99,235,0));
+              clip-path: polygon(50% 50%, 14% 0, 86% 0); }
+  .me .dot { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
+             background: #2563eb; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.5); box-sizing: border-box; }
   #status { background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
   #cards { position: absolute; z-index: 1000; left: 10px; right: 90px; bottom: 10px; max-width: 420px;
            display: flex; flex-direction: column; gap: 6px; }
@@ -74,7 +80,7 @@
   <div id="startrow">
     <button id="clear" hidden>Cancel route</button>
   </div>
-  <div id="status">Version 8. Search a destination.</div>
+  <div id="status">Version 9. Search a destination.</div>
 </div>
 <div id="map"></div>
 <div id="cards"></div>
@@ -127,7 +133,7 @@ function toast(t) {
 function setStart(ll, label) {
   startLL = ll;
   if (startMarker) startMarker.remove();
-  startMarker = L.circleMarker(ll, { radius: 9, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(map);
+  startMarker = makeMe(ll).addTo(map);
   setStatus(label + (destLL ? '' : ' Now search a destination.'));
   if (destLL) getRoute();
 }
@@ -136,6 +142,53 @@ var followGPS = true, watchId = null;
 var gpsLL = null;            // the latest real GPS position
 var manualStart = false;     // true when the start was tapped on the map
 var following = false;       // true while the map keeps you in the middle
+
+/* ---- your position dot, with a beam that shows which way you face ---- */
+var rot = null;              // current beam angle in degrees
+var moving = false;          // true when driving fast enough for GPS direction to be reliable
+
+function makeMe(ll) {
+  var style = rot === null ? '' : ' style="display:block;transform:rotate(' + rot + 'deg)"';
+  return L.marker(ll, {
+    icon: L.divIcon({ className: '', iconSize: [64, 64], iconAnchor: [32, 32],
+                      html: '<div class="me"><div class="cone"' + style + '></div><div class="dot"></div></div>' }),
+    interactive: false, keyboard: false, zIndexOffset: 1000
+  });
+}
+
+function applyHeading(h) {
+  if (rot === null) rot = h;
+  else rot = rot + ((((h - rot) % 360) + 540) % 360 - 180);   // always turn the short way round
+  if (!startMarker) return;
+  var el = startMarker.getElement();
+  var cone = el && el.querySelector('.cone');
+  if (cone) { cone.style.display = 'block'; cone.style.transform = 'rotate(' + rot + 'deg)'; }
+}
+
+var compassOn = false;
+function onOrient(e) {
+  if (moving) return;                                   // while driving, the GPS direction is used instead
+  var h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;          // iPhone
+  else if (e.absolute && e.alpha != null) h = (360 - e.alpha) % 360;                    // Android
+  if (h !== null) applyHeading(h);
+}
+function enableCompass() {
+  if (compassOn) return;
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().then(function (st) {
+        if (st === 'granted') { compassOn = true; window.addEventListener('deviceorientation', onOrient, true); }
+      }).catch(function () {});
+    } else {
+      compassOn = true;
+      window.addEventListener('deviceorientationabsolute', onOrient, true);
+      window.addEventListener('deviceorientation', onOrient, true);
+    }
+  } catch (err) {}
+}
+document.addEventListener('click', enableCompass);      // iPhone only allows the compass after a tap
+enableCompass();
 
 function updateRecenter() {
   var c = gpsLL && map.getCenter().distanceTo(gpsLL) < 60;
@@ -150,6 +203,9 @@ function startWatch() {
     var ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
     if (!BOUNDS.contains(ll)) return;
     gpsLL = ll;
+    var sp = pos.coords.speed;
+    moving = sp != null && sp > 1.5;
+    if (moving && pos.coords.heading != null && !isNaN(pos.coords.heading)) applyHeading(pos.coords.heading);
     if (followGPS) {
       startLL = ll;
       if (startMarker) startMarker.setLatLng(ll);
@@ -188,7 +244,7 @@ document.getElementById('recenter').addEventListener('click', function () {
     manualStart = false;
     if (startMarker) startMarker.remove();
     startLL = gpsLL;
-    startMarker = L.circleMarker(gpsLL, { radius: 9, color: '#fff', weight: 3, fillColor: '#2563eb', fillOpacity: 1 }).addTo(map);
+    startMarker = makeMe(gpsLL).addTo(map);
   }
   map.setView(gpsLL, Math.max(map.getZoom(), 16));
   updateRecenter();
