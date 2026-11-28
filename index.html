@@ -20,7 +20,7 @@
   #startrow button { height: 36px; padding: 0 12px; border: 1px solid #bbb; border-radius: 8px; background: #fff;
                      font-size: 14px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
   #status { background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
-  #cards { position: absolute; z-index: 1000; left: 10px; right: 10px; bottom: 10px; max-width: 420px;
+  #cards { position: absolute; z-index: 1000; left: 10px; right: 90px; bottom: 10px; max-width: 420px;
            display: flex; flex-direction: column; gap: 6px; }
   .card { background: #fff; border: 2px solid transparent; border-radius: 12px; padding: 10px 14px; cursor: pointer;
           box-shadow: 0 2px 10px rgba(0,0,0,.25); display: flex; justify-content: space-between; align-items: baseline; }
@@ -28,6 +28,34 @@
   .card b { font-size: 22px; }
   .card span { color: #555; font-size: 14px; }
   .card small { color: #888; font-size: 12px; display: block; }
+
+  /* police tray: hold and drag onto the map */
+  #tray { position: absolute; z-index: 1000; right: 10px; bottom: 10px; width: 70px; padding: 8px 0; text-align: center;
+          background: #fff; border: 2px solid #ddd; border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.25);
+          touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; font: inherit; }
+  #tray.armed { border-color: #2563eb; box-shadow: 0 0 0 3px #2563eb55; }
+  #tray .ico { width: 44px; height: 44px; margin: 0 auto 2px; border-radius: 50%; background: #1b2a6b; display: grid; place-items: center; }
+  #tray small { font-size: 11px; color: #444; display: block; line-height: 1.15; }
+  #ghost { position: fixed; left: 0; top: 0; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%;
+           background: #1b2a6b; border: 3px solid #fff; box-shadow: 0 6px 18px rgba(0,0,0,.4); display: grid; place-items: center;
+           pointer-events: none; z-index: 5000; }
+
+  .pinwrap { position: relative; width: 38px; height: 38px; }
+  .pinbody { width: 34px; height: 34px; border-radius: 50%; background: #1b2a6b; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45);
+             display: grid; place-items: center; }
+  .badge { position: absolute; right: -4px; top: -4px; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid #1b2a6b;
+           color: #1b2a6b; font-size: 11px; line-height: 16px; text-align: center; font-weight: 700; }
+  .badge i { display: block; font-style: normal; }
+
+  .pop h4 { margin: 0 0 6px; font-size: 15px; }
+  .pop p { margin: 0 0 8px; color: #555; font-size: 13px; }
+  .pop .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .pop button { border: 1px solid #bbb; background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+  .pop button.sel { background: #1b2a6b; color: #fff; border-color: #1b2a6b; }
+  .pop button.go { background: #2563eb; color: #fff; border-color: #2563eb; }
+  .toast { position: absolute; z-index: 2000; left: 50%; transform: translateX(-50%); bottom: 90px; background: #111; color: #fff;
+           border-radius: 999px; padding: 8px 14px; font-size: 13px; max-width: 90%; text-align: center; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.on { opacity: 1; }
 </style>
 </head>
 <body>
@@ -42,10 +70,14 @@
 </div>
 <div id="map"></div>
 <div id="cards"></div>
+<button id="tray" aria-label="Police report. Drag onto the map, or tap it and then tap the road.">
+  <div class="ico"><svg width="24" height="24" viewBox="-12 -12 24 24"><path d="M0 -9 L8 -6 V1 C8 6 3.5 9.5 0 11 C-3.5 9.5 -8 6 -8 1 V-6 Z" fill="#fff"/></svg></div>
+  <small id="trayhint">Hold and drag</small>
+</button>
+<div class="toast" id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-// Rough box around North Cyprus
 var BOUNDS = L.latLngBounds([34.95, 32.25], [35.75, 34.70]);
 
 var map = L.map('map', { maxBounds: BOUNDS.pad(0.1), minZoom: 9 }).fitBounds(BOUNDS);
@@ -66,6 +98,13 @@ var cardsEl = document.getElementById('cards');
 var timer = null;
 
 function setStatus(t) { statusEl.textContent = t; }
+var toastTimer = null;
+function toast(t) {
+  var el = document.getElementById('toast');
+  el.textContent = t; el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.classList.remove('on'); }, 3000);
+}
 
 /* ---------- start point ---------- */
 function setStart(ll, label) {
@@ -93,14 +132,14 @@ document.getElementById('loc').addEventListener('click', function () {
 });
 
 document.getElementById('pickstart').addEventListener('click', function () {
-  pickingStart = true;
+  pickingStart = true; armed = false;
+  document.getElementById('tray').classList.remove('armed');
   setStatus('Tap the map where you start.');
 });
 
 map.on('click', function (e) {
-  if (!pickingStart) return;
-  pickingStart = false;
-  setStart(e.latlng, 'Start set.');
+  if (pickingStart) { pickingStart = false; setStart(e.latlng, 'Start set.'); return; }
+  if (armed) { armed = false; trayEl.classList.remove('armed'); hint.textContent = 'Hold and drag'; startReport(e.latlng); }
 });
 
 /* ---------- search ---------- */
@@ -191,6 +230,205 @@ function drawRoutes() {
     cardsEl.appendChild(d);
   });
 }
+
+/* ================= POLICE REPORTS ================= */
+var LIFE = 30 * 60 * 1000;        // a report lasts 30 minutes
+var EXTEND = 10 * 60 * 1000;      // each "Still there" adds 10 minutes
+var MAXLIFE = 45 * 60 * 1000;     // never longer than 45 minutes from now
+var KINDS = { doc: 'Document check', spd: 'Speed trap', park: 'Police parked' };
+var DIRS = [['Both ways', -1], ['North', 0], ['East', 90], ['South', 180], ['West', 270]];
+var STORE = 'roadwatch_reports_v1';
+
+var reports = [];
+var markers = {};
+var armed = false;
+var pendingLayer = null;
+
+var trayEl = document.getElementById('tray');
+var hint = document.getElementById('trayhint');
+
+function loadReports() {
+  try { reports = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch (e) { reports = []; }
+  reports = reports.filter(function (r) { return r.exp > Date.now(); });
+}
+function saveReports() {
+  try { localStorage.setItem(STORE, JSON.stringify(reports)); } catch (e) {}
+}
+function mmss(ms) {
+  var s = Math.max(0, Math.round(ms / 1000));
+  return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+}
+function dirLabel(h) {
+  for (var i = 0; i < DIRS.length; i++) if (DIRS[i][1] === h) return DIRS[i][0] === 'Both ways' ? 'Both directions' : 'Heading ' + DIRS[i][0].toLowerCase();
+  return '';
+}
+
+function pinIcon(r) {
+  var badge = r.heading < 0
+    ? '<div class="badge"><i>&harr;</i></div>'
+    : '<div class="badge"><i style="transform:rotate(' + r.heading + 'deg)">&#9650;</i></div>';
+  return L.divIcon({
+    className: '',
+    iconSize: [38, 38],
+    iconAnchor: [19, 19],
+    html: '<div class="pinwrap"><div class="pinbody"><svg width="18" height="18" viewBox="-12 -12 24 24"><path d="M0 -9 L8 -6 V1 C8 6 3.5 9.5 0 11 C-3.5 9.5 -8 6 -8 1 V-6 Z" fill="#fff"/></svg></div>' + badge + '</div>'
+  });
+}
+
+function renderReports() {
+  Object.keys(markers).forEach(function (id) { markers[id].remove(); });
+  markers = {};
+  reports.forEach(function (r) {
+    var m = L.marker([r.lat, r.lng], { icon: pinIcon(r) }).addTo(map);
+    m.on('click', function () { showReportPopup(r, m); });
+    markers[r.id] = m;
+  });
+}
+
+function showReportPopup(r, m) {
+  var box = document.createElement('div');
+  box.className = 'pop';
+  var h = document.createElement('h4'); h.textContent = KINDS[r.kind]; box.appendChild(h);
+  var p = document.createElement('p');
+  p.textContent = dirLabel(r.heading) + ' · ' + mmss(r.exp - Date.now()) + ' left · ' + r.confirms + ' confirmed · ' + r.denies + ' not there';
+  box.appendChild(p);
+  var row = document.createElement('div'); row.className = 'row';
+  function btn(label, fn) { var b = document.createElement('button'); b.textContent = label; b.addEventListener('click', fn); row.appendChild(b); }
+  btn('Still there', function () {
+    r.confirms++; r.exp = Math.min(r.exp + EXTEND, Date.now() + MAXLIFE);
+    saveReports(); map.closePopup(); toast('Thanks. The report now lasts longer.');
+  });
+  btn('Not there', function () {
+    r.denies++;
+    if (r.denies >= 2 && r.denies >= r.confirms) { removeReport(r.id); toast('Report removed.'); }
+    else { saveReports(); toast('Noted. One more "Not there" removes it.'); }
+    map.closePopup();
+  });
+  if (r.mine) btn('Remove', function () { removeReport(r.id); map.closePopup(); });
+  box.appendChild(row);
+  m.bindPopup(box).openPopup();
+}
+
+function removeReport(id) {
+  reports = reports.filter(function (r) { return r.id !== id; });
+  saveReports(); renderReports();
+}
+
+/* snap a dropped point to the nearest real road */
+function snapToRoad(ll) {
+  var url = 'https://router.project-osrm.org/nearest/v1/driving/' + ll.lng + ',' + ll.lat;
+  return fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+    if (d.code === 'Ok' && d.waypoints && d.waypoints.length) {
+      var c = d.waypoints[0].location;           // [lng, lat]
+      return L.latLng(c[1], c[0]);
+    }
+    return ll;
+  }).catch(function () { return ll; });
+}
+
+/* after the drop: choose type and direction, then save */
+function startReport(ll) {
+  if (!BOUNDS.contains(ll)) { toast('Place the police pin inside North Cyprus.'); return; }
+  if (pendingLayer) { pendingLayer.remove(); pendingLayer = null; }
+  toast('Snapping to the nearest road...');
+  snapToRoad(ll).then(function (pt) {
+    var kind = 'doc', heading = -2;
+    var box = document.createElement('div'); box.className = 'pop';
+    var h = document.createElement('h4'); h.textContent = 'Police here?'; box.appendChild(h);
+
+    var p1 = document.createElement('p'); p1.textContent = 'What is it?'; box.appendChild(p1);
+    var kindRow = document.createElement('div'); kindRow.className = 'row'; box.appendChild(kindRow);
+    var kindBtns = {};
+    Object.keys(KINDS).forEach(function (k) {
+      var b = document.createElement('button'); b.textContent = KINDS[k];
+      if (k === kind) b.className = 'sel';
+      b.addEventListener('click', function () {
+        kind = k; Object.keys(kindBtns).forEach(function (x) { kindBtns[x].className = x === k ? 'sel' : ''; });
+      });
+      kindBtns[k] = b; kindRow.appendChild(b);
+    });
+
+    var p2 = document.createElement('p'); p2.textContent = 'Which cars does it affect?'; box.appendChild(p2);
+    var dirRow = document.createElement('div'); dirRow.className = 'row'; box.appendChild(dirRow);
+    var dirBtns = [];
+    DIRS.forEach(function (d) {
+      var b = document.createElement('button'); b.textContent = d[0];
+      b.addEventListener('click', function () {
+        heading = d[1]; dirBtns.forEach(function (x) { x.className = ''; }); b.className = 'sel';
+      });
+      dirBtns.push(b); dirRow.appendChild(b);
+    });
+
+    var actions = document.createElement('div'); actions.className = 'row'; box.appendChild(actions);
+    var ok = document.createElement('button'); ok.className = 'go'; ok.textContent = 'Report';
+    ok.addEventListener('click', function () {
+      if (heading === -2) { toast('Choose a direction first.'); return; }
+      reports.push({
+        id: String(Date.now()) + Math.floor(Math.random() * 1000),
+        lat: pt.lat, lng: pt.lng, heading: heading, kind: kind,
+        mine: true, confirms: 0, denies: 0, exp: Date.now() + LIFE
+      });
+      saveReports(); renderReports();
+      if (pendingLayer) { pendingLayer.remove(); pendingLayer = null; }
+      map.closePopup();
+      toast('Police report added. It lasts 30 minutes unless confirmed.');
+    });
+    var cancel = document.createElement('button'); cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', function () { if (pendingLayer) { pendingLayer.remove(); pendingLayer = null; } map.closePopup(); });
+    actions.appendChild(ok); actions.appendChild(cancel);
+
+    pendingLayer = L.circleMarker(pt, { radius: 14, color: '#1b2a6b', weight: 3, dashArray: '5 4', fillOpacity: 0 }).addTo(map);
+    pendingLayer.bindPopup(box, { minWidth: 220 }).openPopup();
+    map.panTo(pt);
+  });
+}
+
+/* drag the police icon onto the map */
+var drag = null, ghost = null;
+trayEl.addEventListener('pointerdown', function (ev) {
+  ev.preventDefault();
+  try { trayEl.setPointerCapture(ev.pointerId); } catch (e) {}
+  drag = { x: ev.clientX, y: ev.clientY, moved: false, off: ev.pointerType === 'touch' ? 40 : 0 };
+});
+trayEl.addEventListener('pointermove', function (ev) {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) > 8) {
+    drag.moved = true;
+    ghost = document.createElement('div'); ghost.id = 'ghost';
+    ghost.innerHTML = '<svg width="22" height="22" viewBox="-12 -12 24 24"><path d="M0 -9 L8 -6 V1 C8 6 3.5 9.5 0 11 C-3.5 9.5 -8 6 -8 1 V-6 Z" fill="#fff"/></svg>';
+    document.body.appendChild(ghost);
+    armed = false; trayEl.classList.remove('armed');
+  }
+  if (drag.moved && ghost) ghost.style.transform = 'translate(' + ev.clientX + 'px,' + (ev.clientY - drag.off) + 'px)';
+});
+function endDrag(ev, cancelled) {
+  if (!drag) return;
+  var d = drag; drag = null;
+  if (ghost) { ghost.remove(); ghost = null; }
+  if (cancelled) return;
+  if (d.moved) {
+    var rect = map.getContainer().getBoundingClientRect();
+    var x = ev.clientX - rect.left, y = ev.clientY - d.off - rect.top;
+    if (x >= 0 && y >= 0 && x <= rect.width && y <= rect.height) startReport(map.containerPointToLatLng([x, y]));
+  } else {
+    armed = !armed;
+    trayEl.classList.toggle('armed', armed);
+    hint.textContent = armed ? 'Tap the road' : 'Hold and drag';
+    if (armed) { pickingStart = false; toast('Tap the road where the police are.'); }
+  }
+}
+trayEl.addEventListener('pointerup', function (ev) { endDrag(ev, false); });
+trayEl.addEventListener('pointercancel', function (ev) { endDrag(ev, true); });
+
+/* remove expired reports */
+setInterval(function () {
+  var before = reports.length;
+  reports = reports.filter(function (r) { return r.exp > Date.now(); });
+  if (reports.length !== before) { saveReports(); renderReports(); toast('A police report expired.'); }
+}, 5000);
+
+loadReports();
+renderReports();
 </script>
 </body>
 </html>
