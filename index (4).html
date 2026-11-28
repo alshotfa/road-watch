@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoadWatch North Cyprus</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  #bar { position: absolute; z-index: 1000; top: 10px; left: 10px; right: 10px; max-width: 420px; }
+  #q { width: 100%; box-sizing: border-box; height: 44px; padding: 0 12px; font-size: 16px;
+       border: 1px solid #bbb; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  #results { list-style: none; margin: 6px 0 0; padding: 4px; background: #fff; border-radius: 10px;
+             box-shadow: 0 2px 8px rgba(0,0,0,.2); max-height: 50vh; overflow: auto; }
+  #results li { padding: 10px; cursor: pointer; border-radius: 6px; font-size: 14px; }
+  #results li:hover { background: #eef2ff; }
+  #results .none { color: #666; cursor: default; }
+  #results .none:hover { background: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <input id="q" type="search" placeholder="Search a place in North Cyprus" autocomplete="off">
+  <ul id="results" hidden></ul>
+</div>
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// Rough box around North Cyprus: [south, west] to [north, east]
+var BOUNDS = L.latLngBounds([34.95, 32.25], [35.75, 34.70]);
+
+var map = L.map('map', { maxBounds: BOUNDS.pad(0.1), minZoom: 9 }).fitBounds(BOUNDS);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+var marker = null;
+var input = document.getElementById('q');
+var list = document.getElementById('results');
+var timer = null;
+
+function showResults(items) {
+  list.innerHTML = '';
+  if (!items.length) {
+    var li = document.createElement('li');
+    li.className = 'none';
+    li.textContent = 'No places found';
+    list.appendChild(li);
+  }
+  items.forEach(function (it) {
+    var li = document.createElement('li');
+    li.textContent = it.display_name;
+    li.addEventListener('click', function () { pick(it); });
+    list.appendChild(li);
+  });
+  list.hidden = false;
+}
+
+function pick(it) {
+  var ll = [parseFloat(it.lat), parseFloat(it.lon)];
+  if (marker) marker.remove();
+  marker = L.marker(ll).addTo(map).bindPopup(it.display_name).openPopup();
+  map.setView(ll, 16);
+  list.hidden = true;
+  input.value = it.display_name.split(',')[0];
+}
+
+function search(text) {
+  // viewbox = left, top, right, bottom. bounded=1 keeps results inside the box.
+  var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=cy&bounded=1' +
+            '&viewbox=32.25,35.75,34.70,34.95&q=' + encodeURIComponent(text);
+  fetch(url, { headers: { 'Accept-Language': 'en' } })
+    .then(function (r) { return r.json(); })
+    .then(showResults)
+    .catch(function () { showResults([]); });
+}
+
+input.addEventListener('input', function () {
+  clearTimeout(timer);
+  var text = input.value.trim();
+  if (text.length < 3) { list.hidden = true; return; }
+  timer = setTimeout(function () { search(text); }, 700); // be gentle with the free search server
+});
+</script>
+</body>
+</html>
