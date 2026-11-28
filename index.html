@@ -72,10 +72,9 @@
   <input id="q" type="search" placeholder="Where to? Search a place in North Cyprus" autocomplete="off">
   <ul id="results" hidden></ul>
   <div id="startrow">
-    <button id="pickstart">Tap map to set start</button>
     <button id="clear" hidden>Cancel route</button>
   </div>
-  <div id="status">Version 7 with recenter button. Set your start, then search a destination.</div>
+  <div id="status">Version 8. Search a destination.</div>
 </div>
 <div id="map"></div>
 <div id="cards"></div>
@@ -161,12 +160,12 @@ function startWatch() {
 }
 
 function locate(auto) {
-  if (!navigator.geolocation) { setStatus('Your browser has no location. Tap the map to set the start.'); return; }
+  if (!navigator.geolocation) { setStatus('Your browser has no location, so routes cannot start from you.'); return; }
   setStatus('Finding your location...');
   navigator.geolocation.getCurrentPosition(function (pos) {
     var ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
     if (!BOUNDS.contains(ll)) {
-      setStatus('Your location is outside North Cyprus. Tap the map to set a start inside it.');
+      setStatus('Your location is outside North Cyprus, so routes cannot start from you.');
       return;
     }
     gpsLL = ll; followGPS = true; manualStart = false; following = true;
@@ -176,8 +175,8 @@ function locate(auto) {
     updateRecenter();
   }, function () {
     setStatus(auto
-      ? 'Location is off. Allow location for this site in your browser, or tap the map to set a start.'
-      : 'Location was refused. Allow it in your browser settings, or tap the map to set a start.');
+      ? 'Location is off. Allow location for this site in your browser settings.'
+      : 'Location was refused. Allow it in your browser settings.');
   }, { enableHighAccuracy: true, timeout: 10000 });
 }
 
@@ -195,10 +194,7 @@ document.getElementById('recenter').addEventListener('click', function () {
   updateRecenter();
 });
 
-document.getElementById('pickstart').addEventListener('click', function () {
-  pickingStart = true; disarm();
-  setStatus('Tap the map where you start.');
-});
+
 
 map.on('click', function (e) {
   if (pickingStart) { pickingStart = false; followGPS = false; manualStart = true; following = false; setStart(e.latlng, 'Start set. Tap the target button to follow your GPS again.'); updateRecenter(); return; }
@@ -232,7 +228,7 @@ function pickDest(it) {
   input.value = destName;
   document.getElementById('clear').hidden = false;
   if (startLL) getRoute();
-  else { following = false; map.setView(destLL, 15); setStatus('Destination set. Now set your start.'); }
+  else { following = false; map.setView(destLL, 15); setStatus('Destination set. Waiting for your location...'); }
 }
 
 function search(text) {
