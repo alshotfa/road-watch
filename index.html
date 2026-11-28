@@ -83,11 +83,10 @@
   <div id="startrow">
     <button id="clear" hidden>Cancel route</button>
   </div>
-  <div id="status">Version 10. Search, or tap any place on the map.</div>
+  <div id="status">Version 11. Search, or tap any place on the map.</div>
 </div>
 <div id="map"></div>
 <div id="cards"></div>
-<button id="north" hidden aria-label="Turn the map back to north">N</button>
 <button id="recenter" aria-label="Center the map on my location">
   <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
 </button>
@@ -104,11 +103,10 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/leaflet-rotate@0.6.2/dist/leaflet-rotate-src.js"></script>
 <script>
 var BOUNDS = L.latLngBounds([34.95, 32.25], [35.75, 34.70]);
 
-var map = L.map('map', { zoomControl: false, rotate: true, bearing: 0, compassBearing: true, touchRotate: true, rotateControl: false, maxBounds: BOUNDS.pad(0.1), minZoom: 9 }).fitBounds(BOUNDS);
+var map = L.map('map', { zoomControl: false, maxBounds: BOUNDS.pad(0.1), minZoom: 9 }).fitBounds(BOUNDS);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -621,8 +619,7 @@ setInterval(function () {
 
 function onRotate() {
   var br = bearingNow();
-  document.getElementById('north').hidden = Math.abs(((br % 360) + 540) % 360 - 180) > 179;
-  reports.forEach(function (r) {
+    reports.forEach(function (r) {
     var m = markers[r.id], el = m && m.getElement(), i = el && el.querySelector('.badge i');
     if (i && r.heading >= 0) i.style.transform = 'rotate(' + (r.heading - br) + 'deg)';
   });
@@ -633,7 +630,6 @@ function onRotate() {
 }
 map.on('rotate', onRotate);
 map.on('moveend', onRotate);
-document.getElementById('north').addEventListener('click', function () { if (map.setBearing) map.setBearing(0); onRotate(); });
 
 loadReports();
 renderReports();
