@@ -32,6 +32,9 @@
               clip-path: polygon(50% 50%, 14% 0, 86% 0); }
   .me .dot { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%;
              background: #2563eb; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.5); box-sizing: border-box; }
+  #north { position: absolute; z-index: 1000; right: 10px; bottom: 250px; width: 46px; height: 46px; padding: 0;
+           border-radius: 50%; background: #fff; border: 2px solid #ddd; box-shadow: 0 2px 10px rgba(0,0,0,.25);
+           cursor: pointer; font: 700 15px system-ui, sans-serif; color: #dc2626; }
   #status { background: #fff; border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
   #cards { position: absolute; z-index: 1000; left: 10px; right: 90px; bottom: 10px; max-width: 420px;
            display: flex; flex-direction: column; gap: 6px; }
@@ -80,10 +83,11 @@
   <div id="startrow">
     <button id="clear" hidden>Cancel route</button>
   </div>
-  <div id="status">Version 9. Search a destination.</div>
+  <div id="status">Version 10. Search, or tap any place on the map.</div>
 </div>
 <div id="map"></div>
 <div id="cards"></div>
+<button id="north" hidden aria-label="Turn the map back to north">N</button>
 <button id="recenter" aria-label="Center the map on my location">
   <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
 </button>
@@ -100,10 +104,11 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-rotate@0.6.2/dist/leaflet-rotate-src.js"></script>
 <script>
 var BOUNDS = L.latLngBounds([34.95, 32.25], [35.75, 34.70]);
 
-var map = L.map('map', { zoomControl: false, maxBounds: BOUNDS.pad(0.1), minZoom: 9 }).fitBounds(BOUNDS);
+var map = L.map('map', { zoomControl: false, rotate: true, bearing: 0, compassBearing: true, touchRotate: true, rotateControl: false, maxBounds: BOUNDS.pad(0.1), minZoom: 9 }).fitBounds(BOUNDS);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -147,8 +152,10 @@ var following = false;       // true while the map keeps you in the middle
 var rot = null;              // current beam angle in degrees
 var moving = false;          // true when driving fast enough for GPS direction to be reliable
 
+function bearingNow() { return map.getBearing ? map.getBearing() : 0; }
+
 function makeMe(ll) {
-  var style = rot === null ? '' : ' style="display:block;transform:rotate(' + rot + 'deg)"';
+  var style = rot === null ? '' : ' style="display:block;transform:rotate(' + (rot - bearingNow()) + 'deg)"';
   return L.marker(ll, {
     icon: L.divIcon({ className: '', iconSize: [64, 64], iconAnchor: [32, 32],
                       html: '<div class="me"><div class="cone"' + style + '></div><div class="dot"></div></div>' }),
@@ -162,7 +169,7 @@ function applyHeading(h) {
   if (!startMarker) return;
   var el = startMarker.getElement();
   var cone = el && el.querySelector('.cone');
-  if (cone) { cone.style.display = 'block'; cone.style.transform = 'rotate(' + rot + 'deg)'; }
+  if (cone) { cone.style.display = 'block'; cone.style.transform = 'rotate(' + (rot - bearingNow()) + 'deg)'; }
 }
 
 var compassOn = false;
@@ -254,7 +261,8 @@ document.getElementById('recenter').addEventListener('click', function () {
 
 map.on('click', function (e) {
   if (pickingStart) { pickingStart = false; followGPS = false; manualStart = true; following = false; setStart(e.latlng, 'Start set. Tap the target button to follow your GPS again.'); updateRecenter(); return; }
-  if (armed) { var t = armed; disarm(); startReport(e.latlng, t); }
+  if (armed) { var t = armed; disarm(); startReport(e.latlng, t); return; }
+  showPlacePopup(e.latlng);
 });
 
 /* ---------- search ---------- */
@@ -285,6 +293,30 @@ function pickDest(it) {
   document.getElementById('clear').hidden = false;
   if (startLL) getRoute();
   else { following = false; map.setView(destLL, 15); setStatus('Destination set. Waiting for your location...'); }
+}
+
+function showPlacePopup(ll) {
+  if (!BOUNDS.contains(ll)) return;
+  var label = 'Dropped pin';
+  var box = document.createElement('div'); box.className = 'pop';
+  var h = document.createElement('h4'); h.textContent = 'Looking up this place...'; box.appendChild(h);
+  var p = document.createElement('p'); box.appendChild(p);
+  var go = document.createElement('button'); go.className = 'go'; go.textContent = 'Go here'; box.appendChild(go);
+  go.addEventListener('click', function () {
+    map.closePopup();
+    pickDest({ lat: ll.lat, lon: ll.lng, display_name: label });
+  });
+  L.popup({ minWidth: 200 }).setLatLng(ll).setContent(box).openOn(map);
+  fetch('https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&lat=' + ll.lat + '&lon=' + ll.lng, { headers: { 'Accept-Language': 'en' } })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (d && d.display_name) {
+        label = d.name || d.display_name.split(',')[0];
+        h.textContent = label;
+        p.textContent = d.display_name.split(',').slice(1, 3).join(',').trim();
+      } else { h.textContent = 'Dropped pin'; }
+    })
+    .catch(function () { h.textContent = 'Dropped pin'; });
 }
 
 function search(text) {
@@ -346,11 +378,11 @@ function drawRoutes() {
   routeLayers = [];
   routeData.forEach(function (r, i) {
     if (i === chosen) return;
-    var l = L.geoJSON(r.geometry, { style: { color: '#6b7280', weight: 6, opacity: 0.6 } }).addTo(map);
+    var l = L.geoJSON(r.geometry, { bubblingMouseEvents: false, style: { color: '#6b7280', weight: 6, opacity: 0.6 } }).addTo(map);
     l.on('click', function () { chosen = i; drawRoutes(); });
     routeLayers.push(l);
   });
-  var main = L.geoJSON(routeData[chosen].geometry, { style: { color: '#2563eb', weight: 7, opacity: 0.95 } }).addTo(map);
+  var main = L.geoJSON(routeData[chosen].geometry, { bubblingMouseEvents: false, style: { color: '#2563eb', weight: 7, opacity: 0.95 } }).addTo(map);
   routeLayers.push(main);
 
   cardsEl.innerHTML = '';
@@ -406,9 +438,10 @@ function dirLabel(h) {
 
 function pinIcon(r) {
   var acc = r.kind === 'acc';
-  var badge = (acc || r.heading < 0)
-    ? (r.heading < 0 ? '<div class="badge"><i>&harr;</i></div>' : '<div class="badge"><i style="transform:rotate(' + r.heading + 'deg)">&#9650;</i></div>')
-    : '<div class="badge"><i style="transform:rotate(' + r.heading + 'deg)">&#9650;</i></div>';
+  var br = map.getBearing ? map.getBearing() : 0;
+  var badge = r.heading < 0
+    ? '<div class="badge"><i>&harr;</i></div>'
+    : '<div class="badge"><i style="transform:rotate(' + (r.heading - br) + 'deg)">&#9650;</i></div>';
   var glyph = acc
     ? '<svg width="18" height="18" viewBox="-12 -12 24 24"><path d="M0 -9 L10.5 9 H-10.5 Z" fill="#fff"/><rect x="-1.3" y="-3" width="2.6" height="6.5" fill="#c2410c"/><rect x="-1.3" y="5" width="2.6" height="2.6" fill="#c2410c"/></svg>'
     : '<svg width="18" height="18" viewBox="-12 -12 24 24"><path d="M0 -9 L8 -6 V1 C8 6 3.5 9.5 0 11 C-3.5 9.5 -8 6 -8 1 V-6 Z" fill="#fff"/></svg>';
@@ -585,6 +618,22 @@ setInterval(function () {
   reports = reports.filter(function (r) { return r.exp > Date.now(); });
   if (reports.length !== before) { saveReports(); renderReports(); toast('A police report expired.'); }
 }, 5000);
+
+function onRotate() {
+  var br = bearingNow();
+  document.getElementById('north').hidden = Math.abs(((br % 360) + 540) % 360 - 180) > 179;
+  reports.forEach(function (r) {
+    var m = markers[r.id], el = m && m.getElement(), i = el && el.querySelector('.badge i');
+    if (i && r.heading >= 0) i.style.transform = 'rotate(' + (r.heading - br) + 'deg)';
+  });
+  if (rot !== null && startMarker) {
+    var c = startMarker.getElement() && startMarker.getElement().querySelector('.cone');
+    if (c) c.style.transform = 'rotate(' + (rot - br) + 'deg)';
+  }
+}
+map.on('rotate', onRotate);
+map.on('moveend', onRotate);
+document.getElementById('north').addEventListener('click', function () { if (map.setBearing) map.setBearing(0); onRotate(); });
 
 loadReports();
 renderReports();
