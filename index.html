@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RoadWatch North Cyprus</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://tile.openstreetmap.org https://unpkg.com; connect-src https://ahtrrkgfijxjygybilzg.supabase.co https://nominatim.openstreetmap.org https://router.project-osrm.org; base-uri 'self'; form-action 'none'; object-src 'none'">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
   html, body { height: 100%; margin: 0; font-family: system-ui, sans-serif; }
@@ -83,7 +84,7 @@
   <div id="startrow">
     <button id="clear" hidden>Cancel route</button>
   </div>
-  <div id="status">Version 11. Search, or tap any place on the map.</div>
+  <div id="status">Version 12. Reports are shared. Search, or tap any place on the map.</div>
 </div>
 <div id="map"></div>
 <div id="cards"></div>
@@ -103,6 +104,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.97.0"></script>
 <script>
 var BOUNDS = L.latLngBounds([34.95, 32.25], [35.75, 34.70]);
 
@@ -396,15 +398,8 @@ function drawRoutes() {
 }
 
 /* ================= POLICE REPORTS ================= */
-var LIFE = 30 * 60 * 1000;        // a report lasts 30 minutes
-var EXTEND = 10 * 60 * 1000;      // each "Still there" adds 10 minutes
-var MAXLIFE = 45 * 60 * 1000;     // never longer than 45 minutes from now
 var KINDS = { doc: 'Document check', spd: 'Speed trap', park: 'Police parked', acc: 'Accident' };
-function lifeOf(k) { return k === 'acc' ? 60 * 60 * 1000 : LIFE; }
-function extOf(k) { return k === 'acc' ? 15 * 60 * 1000 : EXTEND; }
-function maxOf(k) { return k === 'acc' ? 90 * 60 * 1000 : MAXLIFE; }
 var DIRS = [['Both ways', -1], ['North', 0], ['East', 90], ['South', 180], ['West', 270]];
-var STORE = 'roadwatch_reports_v1';
 
 var reports = [];
 var markers = {};
@@ -418,12 +413,53 @@ function disarm() {
   });
 }
 
-function loadReports() {
-  try { reports = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch (e) { reports = []; }
-  reports = reports.filter(function (r) { return r.exp > Date.now(); });
+/* ---- shared reports (Supabase). The key below is the public "publishable" key: it is meant to be in the page.
+   What visitors may do is decided by the database rules, not by this file. ---- */
+var SUPABASE_URL = 'https://ahtrrkgfijxjygybilzg.supabase.co';
+var SUPABASE_KEY = 'sb_publishable_VifLJXM2_IZKJrnmdEZbZg_ijMxLQdW';
+var sb = null, myId = null;
+try { sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY); } catch (e) { sb = null; }
+
+var VOTES_KEY = 'roadwatch_votes_v1';
+function myVotes() { try { return JSON.parse(localStorage.getItem(VOTES_KEY) || '{}'); } catch (e) { return {}; } }
+function rememberVote(id, v) { try { var m = myVotes(); m[id] = v; localStorage.setItem(VOTES_KEY, JSON.stringify(m)); } catch (e) {} }
+
+function ensureSignedIn() {
+  if (!sb) return Promise.resolve(null);
+  return sb.auth.getSession().then(function (res) {
+    if (res.data && res.data.session) return res.data.session.user.id;
+    return sb.auth.signInAnonymously().then(function (r) {
+      return (!r.error && r.data && r.data.user) ? r.data.user.id : null;
+    });
+  }).catch(function () { return null; });
 }
-function saveReports() {
-  try { localStorage.setItem(STORE, JSON.stringify(reports)); } catch (e) {}
+
+var COLS = 'id,user_id,lat,lng,heading,kind,confirms,denies,expires_at';
+function toLocal(row) {
+  return {
+    id: row.id, lat: Number(row.lat), lng: Number(row.lng), heading: Number(row.heading),
+    kind: KINDS[row.kind] ? row.kind : 'doc',
+    confirms: Number(row.confirms) || 0, denies: Number(row.denies) || 0,
+    exp: Date.parse(row.expires_at), mine: myId !== null && row.user_id === myId
+  };
+}
+function findReport(id) {
+  for (var i = 0; i < reports.length; i++) if (reports[i].id === id) return reports[i];
+  return null;
+}
+function fetchReports() {
+  if (!sb) return;
+  sb.from('reports').select(COLS).then(function (res) {
+    if (res.error || !res.data) return;
+    reports = res.data.map(toLocal);
+    renderReports();
+  }, function () {});
+}
+function niceError(err) {
+  var m = (err && err.message) || '';
+  if (m.indexOf('Please wait a moment') >= 0) return 'Please wait a moment before the next report.';
+  if (m.indexOf('Too many reports') >= 0) return 'Too many reports. Try again later.';
+  return 'Could not save the report. Check your connection and try again.';
 }
 function mmss(ms) {
   var s = Math.max(0, Math.round(ms / 1000));
@@ -452,11 +488,15 @@ function pinIcon(r) {
 }
 
 function renderReports() {
-  Object.keys(markers).forEach(function (id) { markers[id].remove(); });
-  markers = {};
+  var live = {};
+  reports.forEach(function (r) { live[r.id] = true; });
+  Object.keys(markers).forEach(function (id) {
+    if (!live[id]) { markers[id].remove(); delete markers[id]; }
+  });
   reports.forEach(function (r) {
+    if (markers[r.id]) return;
     var m = L.marker([r.lat, r.lng], { icon: pinIcon(r) }).addTo(map);
-    m.on('click', function () { showReportPopup(r, m); });
+    m.on('click', function () { var cur = findReport(r.id); if (cur) showReportPopup(cur, m); });
     markers[r.id] = m;
   });
 }
@@ -470,24 +510,33 @@ function showReportPopup(r, m) {
   box.appendChild(p);
   var row = document.createElement('div'); row.className = 'row';
   function btn(label, fn) { var b = document.createElement('button'); b.textContent = label; b.addEventListener('click', fn); row.appendChild(b); }
-  btn('Still there', function () {
-    r.confirms++; r.exp = Math.min(r.exp + extOf(r.kind), Date.now() + maxOf(r.kind));
-    saveReports(); map.closePopup(); toast('Thanks. The report now lasts longer.');
-  });
-  btn('Not there', function () {
-    r.denies++;
-    if (r.denies >= 2 && r.denies >= r.confirms) { removeReport(r.id); toast('Report removed.'); }
-    else { saveReports(); toast('Noted. One more "Not there" removes it.'); }
-    map.closePopup();
-  });
-  if (r.mine) btn('Remove', function () { removeReport(r.id); map.closePopup(); });
+  btn('Still there', function () { map.closePopup(); vote(r, 'yes'); });
+  btn('Not there', function () { map.closePopup(); vote(r, 'no'); });
+  if (r.mine) btn('Remove', function () { map.closePopup(); removeReport(r.id); });
   box.appendChild(row);
   m.bindPopup(box).openPopup();
 }
 
+function vote(r, v) {
+  if (!sb || !myId) { toast('Could not connect. Try again in a moment.'); return; }
+  if (r.mine) { toast('This is your report. Other drivers can confirm it.'); return; }
+  if (myVotes()[r.id]) { toast('You already voted on this report.'); return; }
+  sb.rpc('vote_report', { rid: r.id, v: v }).then(function (res) {
+    if (res.error) { toast('Could not send your vote. Try again.'); return; }
+    rememberVote(r.id, v);
+    toast(v === 'yes' ? 'Thanks. The report now lasts longer.' : 'Thanks. Your vote was counted.');
+    fetchReports();
+  }, function () { toast('Could not send your vote. Try again.'); });
+}
+
 function removeReport(id) {
-  reports = reports.filter(function (r) { return r.id !== id; });
-  saveReports(); renderReports();
+  if (!sb || !myId) return;
+  sb.from('reports').delete().eq('id', id).then(function (res) {
+    if (res.error) { toast('Could not remove the report.'); return; }
+    reports = reports.filter(function (x) { return x.id !== id; });
+    renderReports();
+    toast('Report removed.');
+  }, function () { toast('Could not remove the report.'); });
 }
 
 /* snap a dropped point to the nearest real road */
@@ -540,15 +589,20 @@ function startReport(ll, type) {
     var ok = document.createElement('button'); ok.className = 'go'; ok.textContent = 'Report';
     ok.addEventListener('click', function () {
       if (heading === -2) { toast('Choose a direction first.'); return; }
-      reports.push({
-        id: String(Date.now()) + Math.floor(Math.random() * 1000),
-        lat: pt.lat, lng: pt.lng, heading: heading, kind: kind,
-        mine: true, confirms: 0, denies: 0, exp: Date.now() + lifeOf(kind)
-      });
-      saveReports(); renderReports();
-      if (pendingLayer) { pendingLayer.remove(); pendingLayer = null; }
-      map.closePopup();
-      toast((acc ? 'Accident' : 'Police') + ' report added. It lasts ' + (acc ? '60' : '30') + ' minutes unless confirmed.');
+      if (!sb || !myId) { toast('Could not connect, so reports cannot be sent right now.'); return; }
+      ok.disabled = true;
+      sb.from('reports')
+        .insert({ lat: pt.lat, lng: pt.lng, heading: heading, kind: kind })
+        .select(COLS).single()
+        .then(function (res) {
+          ok.disabled = false;
+          if (res.error || !res.data) { toast(niceError(res.error)); return; }
+          reports.push(toLocal(res.data));
+          renderReports();
+          if (pendingLayer) { pendingLayer.remove(); pendingLayer = null; }
+          map.closePopup();
+          toast((acc ? 'Accident' : 'Police') + ' report added for everyone. It lasts ' + (acc ? '60' : '30') + ' minutes unless confirmed.');
+        }, function () { ok.disabled = false; toast(niceError(null)); });
     });
     var cancel = document.createElement('button'); cancel.textContent = 'Cancel';
     cancel.addEventListener('click', function () { if (pendingLayer) { pendingLayer.remove(); pendingLayer = null; } map.closePopup(); });
@@ -610,12 +664,8 @@ document.querySelectorAll('.tray').forEach(function (tray) {
   tray.addEventListener('pointercancel', function (ev) { endDrag(ev, true); });
 });
 
-/* remove expired reports */
-setInterval(function () {
-  var before = reports.length;
-  reports = reports.filter(function (r) { return r.exp > Date.now(); });
-  if (reports.length !== before) { saveReports(); renderReports(); toast('A police report expired.'); }
-}, 5000);
+/* refresh the shared reports every 10 seconds, and when the tab comes back */
+document.addEventListener('visibilitychange', function () { if (!document.hidden) fetchReports(); });
 
 function onRotate() {
   var br = bearingNow();
@@ -631,9 +681,13 @@ function onRotate() {
 map.on('rotate', onRotate);
 map.on('moveend', onRotate);
 
-loadReports();
-renderReports();
 locate(true);   // find the user as soon as the app opens
+ensureSignedIn().then(function (id) {
+  myId = id;
+  if (!id) toast('Could not sign in. You can see reports but not add them.');
+  fetchReports();
+  setInterval(fetchReports, 10000);
+});
 </script>
 </body>
 </html>
