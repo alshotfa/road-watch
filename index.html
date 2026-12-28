@@ -84,7 +84,7 @@
   <div id="startrow">
     <button id="clear" hidden>Cancel route</button>
   </div>
-  <div id="status">Version 12. Reports are shared. Search, or tap any place on the map.</div>
+  <div id="status">Version 12b. Reports are shared. Search, or tap any place on the map.</div>
 </div>
 <div id="map"></div>
 <div id="cards"></div>
@@ -424,14 +424,16 @@ var VOTES_KEY = 'roadwatch_votes_v1';
 function myVotes() { try { return JSON.parse(localStorage.getItem(VOTES_KEY) || '{}'); } catch (e) { return {}; } }
 function rememberVote(id, v) { try { var m = myVotes(); m[id] = v; localStorage.setItem(VOTES_KEY, JSON.stringify(m)); } catch (e) {} }
 
+var signInProblem = '';
 function ensureSignedIn() {
-  if (!sb) return Promise.resolve(null);
+  if (!sb) { signInProblem = 'The database library did not load.'; return Promise.resolve(null); }
   return sb.auth.getSession().then(function (res) {
     if (res.data && res.data.session) return res.data.session.user.id;
     return sb.auth.signInAnonymously().then(function (r) {
-      return (!r.error && r.data && r.data.user) ? r.data.user.id : null;
+      if (r.error) { signInProblem = r.error.message || 'Sign-in was refused.'; return null; }
+      return (r.data && r.data.user) ? r.data.user.id : null;
     });
-  }).catch(function () { return null; });
+  }).catch(function (e) { signInProblem = (e && e.message) || 'Network error.'; return null; });
 }
 
 var COLS = 'id,user_id,lat,lng,heading,kind,confirms,denies,expires_at';
@@ -684,7 +686,7 @@ map.on('moveend', onRotate);
 locate(true);   // find the user as soon as the app opens
 ensureSignedIn().then(function (id) {
   myId = id;
-  if (!id) toast('Could not sign in. You can see reports but not add them.');
+  if (!id) { toast('Could not sign in. You can see reports but not add them.'); setStatus('Could not connect: ' + signInProblem); }
   fetchReports();
   setInterval(fetchReports, 10000);
 });
