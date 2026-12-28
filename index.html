@@ -84,7 +84,7 @@
   <div id="startrow">
     <button id="clear" hidden>Cancel route</button>
   </div>
-  <div id="status">Version 12b. Reports are shared. Search, or tap any place on the map.</div>
+  <div id="status">Version 12c. Reports are shared. Search, or tap any place on the map.</div>
 </div>
 <div id="map"></div>
 <div id="cards"></div>
@@ -591,7 +591,18 @@ function startReport(ll, type) {
     var ok = document.createElement('button'); ok.className = 'go'; ok.textContent = 'Report';
     ok.addEventListener('click', function () {
       if (heading === -2) { toast('Choose a direction first.'); return; }
-      if (!sb || !myId) { toast('Could not connect, so reports cannot be sent right now.'); return; }
+      if (!sb || !myId) {
+        toast('Connecting to the database...');
+        ensureSignedIn().then(function (id) {
+          myId = id;
+          if (id) { toast('Connected. Press Report again.'); fetchReports(); }
+          else {
+            var why = 'Could not connect: ' + (signInProblem || 'unknown reason');
+            toast(why); setStatus(why);
+          }
+        });
+        return;
+      }
       ok.disabled = true;
       sb.from('reports')
         .insert({ lat: pt.lat, lng: pt.lng, heading: heading, kind: kind })
